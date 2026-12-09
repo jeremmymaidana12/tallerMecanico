@@ -8,6 +8,7 @@ namespace TallerMecanico.Servicios;
 public class SucursalService : ServicioBase<Sucursal>
 {
     protected override string Tabla => "sucursales";
+    protected override bool PorEmpresa => true;
     protected override IReadOnlyList<(string Tabla, string Columna)> Referencias => [("ventas_cabecera", "id_sucursal")];
 
     protected override IReadOnlyDictionary<string, object?> Columnas(Sucursal s) => new Dictionary<string, object?>
@@ -48,12 +49,13 @@ public class SucursalService : ServicioBase<Sucursal>
         base.Eliminar(id, tx);
     }
 
-    /// <summary>Todas, con su empresa en la descripcion.</summary>
+    /// <summary>Las de la empresa del usuario, con la empresa en la descripcion.</summary>
     public DataTable ListarTodas() => Db.ConsultarTabla(@"
         SELECT s.id, s.id_empresa, s.nombre, CONCAT(s.nombre, '  -  ', e.nombre) AS descripcion
           FROM sucursales s
           JOIN empresas e ON e.id = s.id_empresa
-      ORDER BY e.id, s.id");
+         WHERE s.id_empresa = @empresa
+      ORDER BY s.id", Db.P("@empresa", Sesion.IdEmpresa));
 
     public DataTable ListarCombo(int idEmpresa) => Db.ConsultarTabla(
         "SELECT id, nombre AS descripcion FROM sucursales WHERE id_empresa = @empresa ORDER BY nombre",

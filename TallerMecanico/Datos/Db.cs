@@ -152,6 +152,35 @@ public static class Db
         {
             // Si ya hay correos repetidos no se puede crear: el ABM de usuarios igual lo valida.
         }
+
+        // Scripts de sql/ que van embebidos en el .exe. Cada uno se aplica una sola vez:
+        // la consulta indica si su ultimo paso ya esta hecho.
+        AplicarScript("multiempresa.sql", @"
+            SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema = DATABASE() AND table_name = 'facturas'
+               AND column_name = 'id_empresa' AND is_nullable = 'NO'");
+        AplicarScript("facturas_polimorficas.sql", @"
+            SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema = DATABASE() AND table_name = 'factura_detalle'
+               AND column_name = 'cantidad' AND data_type = 'decimal'");
+    }
+
+    /// <summary>
+    /// Ejecuta un script de sql/ embebido en la aplicacion si la consulta de control devuelve 0.
+    /// Usa una conexion con AllowUserVariables porque los scripts pueden usar variables (@x).
+    /// </summary>
+    private static void AplicarScript(string nombre, string consultaAplicado)
+    {
+        if (Convert.ToInt32(Escalar(consultaAplicado)) > 0) return;
+
+        using var recurso = typeof(Db).Assembly.GetManifestResourceStream(nombre)
+            ?? throw new InvalidOperationException($"Falta el script {nombre} dentro de la aplicación.");
+        using var lector = new StreamReader(recurso, System.Text.Encoding.UTF8);
+        var cadena = new MySqlConnectionStringBuilder(CadenaConexion) { AllowUserVariables = true };
+        using var conexion = new MySqlConnection(cadena.ConnectionString);
+        conexion.Open();
+        using var comando = new MySqlCommand(lector.ReadToEnd(), conexion);
+        comando.ExecuteNonQuery();
     }
 
     public static bool ProbarConexion(out string error)

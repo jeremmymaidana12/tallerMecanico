@@ -55,28 +55,43 @@ public sealed class FrmPrincipal : Form
 
     /// <summary>
     /// Lista de modulos del menu. Para un modulo nuevo: AgregarModulo(icono, "Nombre", () => new FrmNuevo()).
+    /// Cada modulo se muestra solo si la empresa del usuario lo tiene habilitado (tabla empresa_modulos).
     /// </summary>
     private void RegistrarModulos()
     {
-        AgregarSeccion("TALLER");
-        AgregarModulo(Iconos.Llave, "Órdenes de trabajo", () => new FrmOrdenesTrabajo());
-        var vehiculos = AgregarModulo(Iconos.Auto, "Vehículos", () => new FrmVehiculos());
-        AgregarModulo(Iconos.Clientes, "Clientes", () => new FrmClientes());
+        BotonMenu? inicial = null;
+        void Modulo(string codigo, string icono, string texto, Func<Form>? crear)
+        {
+            if (!Sesion.TieneModulo(codigo)) return;
+            var boton = AgregarModulo(icono, texto, crear);
+            if (codigo == Modulos.Vehiculos || inicial is null) inicial = boton;
+        }
 
-        AgregarSeccion("CATÁLOGOS");
-        AgregarModulo(Iconos.Etiqueta, "Marcas", FrmAbmDescripcion.Marcas);
-        AgregarModulo(Iconos.Capas, "Modelos", () => new FrmModelos());
-        AgregarModulo(Iconos.Lista, "Categorías", FrmAbmDescripcion.Categorias);
-        AgregarModulo(Iconos.Paquete, "Artículos", () => new FrmArticulos());
+        if (Sesion.TieneModulo(Modulos.Ordenes) || Sesion.TieneModulo(Modulos.Vehiculos) || Sesion.TieneModulo(Modulos.Clientes))
+            AgregarSeccion("TALLER");
+        Modulo(Modulos.Ordenes, Iconos.Llave, "Órdenes de trabajo", () => new FrmOrdenesTrabajo());
+        Modulo(Modulos.Vehiculos, Iconos.Auto, "Vehículos", () => new FrmVehiculos());
+        Modulo(Modulos.Clientes, Iconos.Clientes, "Clientes", () => new FrmClientes());
 
-        AgregarSeccion("VENTAS");
-        AgregarModulo(Iconos.Recibo, "Ventas", () => new FrmVentas());
+        if (Sesion.TieneModulo(Modulos.Catalogos) || Sesion.TieneModulo(Modulos.Articulos))
+            AgregarSeccion("CATÁLOGOS");
+        Modulo(Modulos.Catalogos, Iconos.Etiqueta, "Marcas", FrmAbmDescripcion.Marcas);
+        Modulo(Modulos.Catalogos, Iconos.Capas, "Modelos", () => new FrmModelos());
+        Modulo(Modulos.Catalogos, Iconos.Lista, "Categorías", FrmAbmDescripcion.Categorias);
+        Modulo(Modulos.Articulos, Iconos.Paquete, "Artículos", () => new FrmArticulos());
 
-        // Solo el rol Administrador ve esta seccion.
+        if (Sesion.TieneModulo(Modulos.Ventas) || Sesion.TieneModulo(Modulos.Facturas))
+            AgregarSeccion("VENTAS");
+        Modulo(Modulos.Ventas, Iconos.Recibo, "Ventas", () => new FrmVentas());
+        Modulo(Modulos.Facturas, Iconos.Imprimir, "Facturas", () => new FrmFacturas());
+
+        // Administradores: sucursales, usuarios y roles de su empresa.
+        // Empresas (alta y modulos habilitados) solo para el administrador del sistema.
         if (Sesion.EsAdmin)
         {
             AgregarSeccion("ADMINISTRACIÓN");
-            AgregarModulo(Iconos.Edificio, "Empresas", () => new FrmEmpresas());
+            if (Sesion.EsAdminSistema)
+                AgregarModulo(Iconos.Edificio, "Empresas", () => new FrmEmpresas());
             AgregarModulo(Iconos.Ubicacion, "Sucursales", () => new FrmSucursales());
             AgregarModulo(Iconos.Persona, "Usuarios", () => new FrmEmpleados());
             AgregarModulo(Iconos.Tarjeta, "Roles", FrmAbmDescripcion.TiposEmpleado);
@@ -84,8 +99,11 @@ public sealed class FrmPrincipal : Form
 
         Shown += (_, _) =>
         {
-            if (VerificarConexion()) vehiculos.PerformClick();
-            else MostrarAvisoSinConexion();
+            if (!VerificarConexion()) MostrarAvisoSinConexion();
+            else if (inicial is not null) inicial.PerformClick();
+            else if (_botones.Count > 0) _botones[0].PerformClick();
+            else MostrarAviso("Sin módulos habilitados",
+                "Tu empresa no tiene ningún módulo habilitado. Consultá con el administrador del sistema.");
         };
     }
 

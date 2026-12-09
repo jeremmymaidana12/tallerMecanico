@@ -18,14 +18,17 @@ public sealed class FiltroOrdenes
 /// <summary>
 /// Ordenes de trabajo: guarda la cabecera y sus dos detalles (servicios y articulos) en una transaccion.
 /// Los articulos descuentan stock como en una venta; cancelar o eliminar la orden lo devuelve.
+/// Una orden Finalizada o Entregada se puede facturar (ver FacturarOrdenTrabajo); cancelarla anula su factura.
 /// </summary>
 public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
 {
     private readonly OrdenTrabajoServicioService _servicios = new();
     private readonly OrdenTrabajoArticuloService _articulos = new();
+    private readonly FacturarOrdenTrabajo _facturar = new();
 
     protected override string Tabla => "ordenes_trabajo";
-    protected override IReadOnlyList<(string Tabla, string Columna)> Referencias => [("facturas", "id_orden")];
+    protected override bool PorEmpresa => true;
+    protected override string? Modulo => Modulos.Ordenes;
 
     protected override IReadOnlyDictionary<string, object?> Columnas(OrdenTrabajo o) => new Dictionary<string, object?>
     {
@@ -77,7 +80,10 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
                COALESCE(ts.nombres, '')                                                         AS servicios,
                COALESCE(ta.nombres, '')                                                         AS articulos,
                COALESCE(o.diagnostico, '')                                                      AS diagnostico,
-               COALESCE(c.nro_documento, '')                                                    AS documento
+               COALESCE(c.nro_documento, '')                                                    AS documento,
+               COALESCE((SELECT fa.nro_factura FROM facturas fa
+                          WHERE fa.tabla = 'ordenes_trabajo' AND fa.id_tabla = o.id AND fa.estado <> 'Anulada'
+                          ORDER BY fa.id DESC LIMIT 1), '')                                       AS factura
           FROM ordenes_trabajo o
           JOIN vehiculos v      ON v.id = o.id_vehiculo
      LEFT JOIN marcas m         ON m.id = v.id_marca
@@ -97,9 +103,11 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
            AND (@estado IS NULL OR o.estado = @estado)
            AND (@curso = 0 OR o.estado NOT IN ('Entregado', 'Cancelado'))
            AND (@empleado IS NULL OR o.id_empleado = @empleado)
+           AND o.id_empresa = @empresa
       ORDER BY o.id DESC",
         Db.P("@desde", filtro.Desde), Db.P("@estado", filtro.Estado?.ATexto()),
-        Db.P("@curso", filtro.SoloEnCurso ? 1 : 0), Db.P("@empleado", filtro.IdEmpleado));
+        Db.P("@curso", filtro.SoloEnCurso ? 1 : 0), Db.P("@empleado", filtro.IdEmpleado),
+        Db.P("@empresa", Sesion.IdEmpresa));
 
     public override OrdenTrabajo? Obtener(long id)
     {
@@ -125,6 +133,8 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
     {
         Exigir(o.Estado != EstadoOrdenTrabajo.Cancelado, "Para cancelar una orden usá CambiarEstado.");
         Exigir(BloquearYLeerEstado(o.Id, tx) != EstadoOrdenTrabajo.Cancelado, "Una orden cancelada no se puede editar.");
+        var factura = _facturar.NumeroActivo(o.Id, tx);
+        Exigir(factura is null, $"La orden ya tiene la factura {factura}: no se puede editar.");
         o.ActualizarFechas();
         ValidarRelaciones(o, tx);
         var anteriores = CantidadesGuardadas(o.Id, tx);
@@ -140,8 +150,7 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
     /// <summary>Los detalles no tienen ON DELETE CASCADE: se borran primero. Devuelve el stock.</summary>
     public override void Eliminar(long id, MySqlTransaction tx)
     {
-        var facturas = Db.Escalar(tx, "SELECT COUNT(*) FROM facturas WHERE id_orden = @id", Db.P("@id", id));
-        Exigir(Convert.ToInt64(facturas) == 0, "No se puede eliminar porque la orden ya está facturada. Cancelala en su lugar.");
+        Exigir(!_facturar.TieneFacturas(id, tx), "No se puede eliminar porque la orden ya está facturada. Cancelala en su lugar.");
         var anteriores = CantidadesGuardadas(id, tx);
         Db.Ejecutar(tx, "DELETE FROM ordenes_trabajo_servicios WHERE id_orden = @id", Db.P("@id", id));
         Db.Ejecutar(tx, "DELETE FROM ordenes_trabajo_articulos WHERE id_orden = @id", Db.P("@id", id));
@@ -152,12 +161,18 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
     /// <summary>Cambia el estado y registra las fechas. Cancelar devuelve el stock y es definitivo.</summary>
     public void CambiarEstado(long id, EstadoOrdenTrabajo estado) => Db.EnTransaccion(tx =>
     {
-        var fila = Db.ConsultarTabla(tx, "SELECT * FROM ordenes_trabajo WHERE id = @id FOR UPDATE", Db.P("@id", id));
+        Sesion.ExigirModulo(Modulos.Ordenes);
+        var fila = Db.ConsultarTabla(tx, $"SELECT * FROM ordenes_trabajo WHERE id = @id{FiltroEmpresa()} FOR UPDATE",
+            Db.P("@id", id), ParametroEmpresa());
         Exigir(fila.Rows.Count > 0, "La orden ya no existe. Actualizá la pantalla.");
         var orden = Mapear(fila.Rows[0]);
         Exigir(orden.Estado != EstadoOrdenTrabajo.Cancelado, "La orden ya está cancelada.");
 
-        if (estado == EstadoOrdenTrabajo.Cancelado) DescontarStock(CantidadesGuardadas(id, tx), [], tx);
+        if (estado == EstadoOrdenTrabajo.Cancelado)
+        {
+            DescontarStock(CantidadesGuardadas(id, tx), [], tx);
+            _facturar.AnularDe(id, tx);
+        }
         orden.Estado = estado;
         orden.ActualizarFechas();
         return Db.Ejecutar(tx, @"
@@ -167,6 +182,9 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
             Db.P("@estado", estado.ATexto()), Db.P("@diagnostico", orden.FechaDiagnostico),
             Db.P("@finalizacion", orden.FechaFinalizacion), Db.P("@id", id));
     });
+
+    /// <summary>Emite la factura de la orden (tiene que estar Finalizada o Entregada).</summary>
+    public Factura Facturar(long id) => _facturar.Emitir(id);
 
     #region Listas para elegir
 
@@ -180,7 +198,8 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
           FROM vehiculos v
           JOIN clientes c ON c.id = v.id_cliente
      LEFT JOIN marcas m   ON m.id = v.id_marca
-      ORDER BY v.chapa");
+         WHERE v.id_empresa = @empresa
+      ORDER BY v.chapa", Db.P("@empresa", Sesion.IdEmpresa));
 
     /// <summary>Catalogo de servicios: "descripcion" para buscar, "nombre" y "precio" para la linea.</summary>
     public DataTable ListarServicios() => Db.ConsultarTabla(@"
@@ -189,7 +208,8 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
                CONCAT(descripcion, '') AS nombre,
                precio_servicio AS precio
           FROM servicios
-      ORDER BY descripcion");
+         WHERE id_empresa = @empresa
+      ORDER BY descripcion", Db.P("@empresa", Sesion.IdEmpresa));
 
     /// <summary>Empresa del usuario conectado; si no hay sesion, la primera.</summary>
     public static int EmpresaPorDefecto() =>
@@ -278,10 +298,10 @@ public class OrdenTrabajoService : ServicioBase<OrdenTrabajo>
 
         Existe("empresas", o.IdEmpresa, "La empresa de la orden no existe.");
         Existe("empleados", o.IdEmpleado, "El mecánico no pertenece a la empresa.", " AND id_empresa = @empresa");
-        Existe("vehiculos", o.IdVehiculo, "El vehículo seleccionado ya no existe.");
+        Existe("vehiculos", o.IdVehiculo, "El vehículo seleccionado ya no existe.", " AND id_empresa = @empresa");
         foreach (var s in o.Servicios)
-            Existe("servicios", s.IdServicio, $"El servicio «{s.Servicio}» ya no existe.");
+            Existe("servicios", s.IdServicio, $"El servicio «{s.Servicio}» ya no existe.", " AND id_empresa = @empresa");
         foreach (var a in o.Articulos)
-            Existe("articulos", a.IdArticulo, $"El artículo «{a.Articulo}» ya no existe.");
+            Existe("articulos", a.IdArticulo, $"El artículo «{a.Articulo}» ya no existe.", " AND id_empresa = @empresa");
     }
 }

@@ -15,6 +15,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Scripts que la aplicacion ejecuta sola al conectarse (Db.AsegurarEsquema). -->
+    <EmbeddedResource Include="..\sql\multiempresa.sql" LogicalName="multiempresa.sql" />
+    <EmbeddedResource Include="..\sql\facturas_polimorficas.sql" LogicalName="facturas_polimorficas.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="conexion.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('conexion.txt')" />
   </ItemGroup>
 

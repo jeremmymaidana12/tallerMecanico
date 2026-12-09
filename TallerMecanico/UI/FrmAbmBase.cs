@@ -65,6 +65,12 @@ public partial class FrmAbmBase : Form
     /// <summary>Poner en false si la entidad no se puede eliminar.</summary>
     protected bool PermiteEliminar { get; set; } = true;
 
+    /// <summary>
+    /// True para pantallas que solo listan (ej.: Facturas, que nacen de ordenes y ventas):
+    /// no hay Nuevo ni Editar, y Enter / doble clic no abren el panel de edicion.
+    /// </summary>
+    protected bool SoloConsulta { get; set; }
+
     protected ModoAbm Modo { get; private set; } = ModoAbm.Consulta;
 
     /// <summary>Id del registro que se esta editando (null en un alta).</summary>
@@ -389,7 +395,7 @@ public partial class FrmAbmBase : Form
 
     protected void IniciarAlta()
     {
-        if (Modo != ModoAbm.Consulta) return;
+        if (Modo != ModoAbm.Consulta || SoloConsulta) return;
         LimpiarErrores();
         LimpiarCampos();
         IdActual = null;
@@ -398,7 +404,7 @@ public partial class FrmAbmBase : Form
 
     protected void IniciarEdicion()
     {
-        if (Modo != ModoAbm.Consulta) return;
+        if (Modo != ModoAbm.Consulta || SoloConsulta) return;
         var id = IdSeleccionado;
         if (id is null) return;
 
@@ -520,6 +526,7 @@ public partial class FrmAbmBase : Form
         bool haySeleccion = IdSeleccionado is not null && dgvDatos.SelectedRows.Count > 0;
         btnNuevo.Enabled = consulta;
         btnEditar.Enabled = consulta && haySeleccion;
+        btnNuevo.Visible = btnEditar.Visible = !SoloConsulta;
         btnEliminar.Enabled = consulta && haySeleccion && PermiteEliminar;
         btnEliminar.Visible = PermiteEliminar;
         btnRefrescar.Enabled = consulta;

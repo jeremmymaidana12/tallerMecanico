@@ -10,7 +10,8 @@ namespace TallerMecanico.Formularios;
 /// <summary>
 /// Control de usuarios (solo administradores): empleados con su correo de ingreso,
 /// clave (guardada con hash, ver Servicios/Seguridad.cs), rol y estado.
-/// Protege que siempre quede al menos un administrador activo.
+/// Cada administrador ve y crea solo los usuarios de su empresa.
+/// Protege que siempre quede al menos un administrador activo en la empresa.
 /// </summary>
 [DesignerCategory("Code")]
 public class FrmEmpleados : FrmAbmBase
@@ -41,11 +42,10 @@ public class FrmEmpleados : FrmAbmBase
         AgregarCampo("Clave", txtClave, ayuda: "Al editar, dejala vacía para no cambiarla.");
         AgregarCampoConAlta("Rol", cboTipo, "Crear un rol nuevo", CrearTipo, obligatorio: true,
             ayuda: "Solo el rol Administrador ve la sección Administración.");
-        AgregarCampo("Empresa", cboEmpresa, obligatorio: true);
+        AgregarCampo("Empresa", cboEmpresa, obligatorio: true, ayuda: "Es la empresa con la que ingresaste.");
         AgregarCampo("Sucursal", cboSucursal, obligatorio: true);
         AgregarCampo("Estado", chkActivo);
-
-        cboEmpresa.SelectionChangeCommitted += (_, _) => CargarSucursales();
+        cboEmpresa.Enabled = false;
     }
 
     protected override DataTable ObtenerDatos() => Db.ConsultarTabla(@"
@@ -61,21 +61,15 @@ public class FrmEmpleados : FrmAbmBase
           JOIN tipos_empleados t ON t.id = em.id_tipo_empleado
           JOIN empresas e        ON e.id = em.id_empresa
           JOIN sucursales s      ON s.id = em.id_sucursal
-      ORDER BY em.nombre");
+         WHERE em.id_empresa = @empresa
+      ORDER BY em.nombre", Db.P("@empresa", Sesion.IdEmpresa));
 
     protected override void CargarListas()
     {
         Combos.Cargar(cboTipo, Db.ConsultarTabla("SELECT id, descripcion FROM tipos_empleados ORDER BY descripcion"));
-        Combos.Cargar(cboEmpresa, _empresas.ListarCombo());
-        CargarSucursales();
-    }
-
-    private void CargarSucursales()
-    {
-        if (Combos.Valor(cboEmpresa) is int empresa)
-            Combos.Cargar(cboSucursal, _sucursales.ListarCombo(empresa));
-        else
-            cboSucursal.DataSource = null;
+        Combos.Cargar(cboEmpresa, _empresas.ListarComboActual());
+        Combos.Seleccionar(cboEmpresa, Sesion.IdEmpresa);
+        Combos.Cargar(cboSucursal, _sucursales.ListarCombo(Sesion.IdEmpresa));
     }
 
     protected override void LimpiarCampos()
@@ -85,8 +79,8 @@ public class FrmEmpleados : FrmAbmBase
         txtClave.Clear();
         cboTipo.SelectedIndex = -1;
         chkActivo.Checked = true;
-        if (cboEmpresa.Items.Count > 0) cboEmpresa.SelectedIndex = 0;
-        CargarSucursales();
+        Combos.Seleccionar(cboEmpresa, Sesion.IdEmpresa);
+        if (cboSucursal.Items.Count > 0) cboSucursal.SelectedIndex = 0;
     }
 
     protected override void CargarRegistro(object id)
@@ -96,8 +90,6 @@ public class FrmEmpleados : FrmAbmBase
         txtNombre.Text = e.Nombre;
         txtCorreo.Text = e.Correo;
         Combos.Seleccionar(cboTipo, e.IdTipoEmpleado);
-        Combos.Seleccionar(cboEmpresa, e.IdEmpresa);
-        CargarSucursales();
         Combos.Seleccionar(cboSucursal, e.IdSucursal);
         chkActivo.Checked = e.Activo;
     }
@@ -132,7 +124,7 @@ public class FrmEmpleados : FrmAbmBase
             if (id == Sesion.Actual?.Id && !quedaAdminActivo)
                 return MarcarError(cboTipo, "No podés quitarte el rol de Administrador a vos mismo.");
             if (!quedaAdminActivo && _servicio.ContarAdminsActivos(excluirId: id) == 0)
-                return MarcarError(cboTipo, "Tiene que quedar al menos un administrador activo.");
+                return MarcarError(cboTipo, "Tiene que quedar al menos un administrador activo en la empresa.");
         }
         return true;
     }
@@ -150,7 +142,7 @@ public class FrmEmpleados : FrmAbmBase
             Correo = txtCorreo.Text.Trim(),
             PasswordHash = hash,
             IdTipoEmpleado = Combos.Valor(cboTipo)!.Value,
-            IdEmpresa = Combos.Valor(cboEmpresa)!.Value,
+            IdEmpresa = Sesion.IdEmpresa,
             IdSucursal = Combos.Valor(cboSucursal)!.Value,
             Activo = chkActivo.Checked
         };

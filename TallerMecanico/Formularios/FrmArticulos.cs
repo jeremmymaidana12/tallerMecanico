@@ -53,10 +53,12 @@ public class FrmArticulos : FrmAbmBase
                a.stock                        AS `Stock`
           FROM articulos a
      LEFT JOIN categorias c ON c.id = a.id_categoria
-      ORDER BY a.descripcion");
+         WHERE a.id_empresa = @empresa
+      ORDER BY a.descripcion", Db.P("@empresa", Sesion.IdEmpresa));
 
     protected override void CargarListas() => Combos.Cargar(cboCategoria,
-        Db.ConsultarTabla("SELECT id, descripcion FROM categorias ORDER BY descripcion"), Combos.SinEspecificar);
+        Db.ConsultarTabla("SELECT id, descripcion FROM categorias WHERE id_empresa = @empresa ORDER BY descripcion",
+            Db.P("@empresa", Sesion.IdEmpresa)), Combos.SinEspecificar);
 
     protected override void LimpiarCampos()
     {
@@ -81,8 +83,8 @@ public class FrmArticulos : FrmAbmBase
         var texto = txtDescripcion.Text.Trim();
         if (texto.Length == 0) return MarcarError(txtDescripcion, "Ingresá la descripción del artículo.");
         var repetidos = Db.Escalar(
-            "SELECT COUNT(*) FROM articulos WHERE UPPER(TRIM(descripcion)) = UPPER(@d) AND (@id IS NULL OR id <> @id)",
-            Db.P("@d", texto), Db.P("@id", IdActual));
+            "SELECT COUNT(*) FROM articulos WHERE UPPER(TRIM(descripcion)) = UPPER(@d) AND (@id IS NULL OR id <> @id) AND id_empresa = @empresa",
+            Db.P("@d", texto), Db.P("@id", IdActual), Db.P("@empresa", Sesion.IdEmpresa));
         if (Convert.ToInt32(repetidos) > 0)
             return MarcarError(txtDescripcion, "Ya existe un artículo con esa descripción.");
         return true;

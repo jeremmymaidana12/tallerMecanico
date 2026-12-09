@@ -48,10 +48,9 @@ public class FrmClientes : FrmAbmBase
         AgregarCampo("Teléfono", txtTelefono);
         AgregarCampo("Correo", txtCorreo);
         AgregarCampo("Dirección", txtDireccion);
-        AgregarCampo("Empresa", cboEmpresa);
+        AgregarCampo("Empresa", cboEmpresa, ayuda: "Es la empresa con la que ingresaste.");
         AgregarCampo("Sucursal", cboSucursal);
-
-        cboEmpresa.SelectionChangeCommitted += (_, _) => CargarSucursales();
+        cboEmpresa.Enabled = false;
     }
 
     protected override DataTable ObtenerDatos() => Db.ConsultarTabla(@"
@@ -65,28 +64,14 @@ public class FrmClientes : FrmAbmBase
           FROM clientes c
      LEFT JOIN empresas e   ON e.id = c.id_empresa
      LEFT JOIN sucursales s ON s.id = c.id_sucursal
-      ORDER BY c.apellido, c.nombre");
+         WHERE c.id_empresa = @empresa
+      ORDER BY c.apellido, c.nombre", Db.P("@empresa", Sesion.IdEmpresa));
 
     protected override void CargarListas()
     {
-        Combos.Cargar(cboEmpresa, _empresas.ListarCombo(), Combos.SinEspecificar);
-        CargarSucursales();
-    }
-
-    private void CargarSucursales()
-    {
-        var datos = Combos.Valor(cboEmpresa) is int empresa
-            ? _sucursales.ListarCombo(empresa)
-            : TablaVacia();
-        Combos.Cargar(cboSucursal, datos, Combos.SinEspecificar);
-    }
-
-    private static DataTable TablaVacia()
-    {
-        var t = new DataTable();
-        t.Columns.Add("id", typeof(int));
-        t.Columns.Add("descripcion", typeof(string));
-        return t;
+        Combos.Cargar(cboEmpresa, _empresas.ListarComboActual());
+        Combos.Seleccionar(cboEmpresa, Sesion.IdEmpresa);
+        Combos.Cargar(cboSucursal, _sucursales.ListarCombo(Sesion.IdEmpresa), Combos.SinEspecificar);
     }
 
     protected override void LimpiarCampos()
@@ -95,8 +80,8 @@ public class FrmClientes : FrmAbmBase
             t.Clear();
         dtpNacimiento.Value = DateTime.Today;
         dtpNacimiento.Checked = false;
-        Combos.Seleccionar(cboEmpresa, null);
-        CargarSucursales();
+        Combos.Seleccionar(cboEmpresa, Sesion.IdEmpresa);
+        Combos.Seleccionar(cboSucursal, null);
     }
 
     protected override void CargarRegistro(object id)
@@ -112,8 +97,6 @@ public class FrmClientes : FrmAbmBase
         txtTelefono.Text = c.Telefono ?? "";
         txtCorreo.Text = c.Correo ?? "";
         txtDireccion.Text = c.Direccion ?? "";
-        Combos.Seleccionar(cboEmpresa, c.IdEmpresa);
-        CargarSucursales();
         Combos.Seleccionar(cboSucursal, c.IdSucursal);
     }
 
@@ -131,8 +114,8 @@ public class FrmClientes : FrmAbmBase
         if (documento.Length > 0)
         {
             var repetidos = Db.Escalar(
-                "SELECT COUNT(*) FROM clientes WHERE nro_documento = @doc AND (@id IS NULL OR id <> @id)",
-                Db.P("@doc", documento), Db.P("@id", IdActual));
+                "SELECT COUNT(*) FROM clientes WHERE nro_documento = @doc AND (@id IS NULL OR id <> @id) AND id_empresa = @empresa",
+                Db.P("@doc", documento), Db.P("@id", IdActual), Db.P("@empresa", Sesion.IdEmpresa));
             if (Convert.ToInt32(repetidos) > 0)
                 return MarcarError(txtDocumento, "Ya hay un cliente con ese documento.");
         }
@@ -152,7 +135,7 @@ public class FrmClientes : FrmAbmBase
             Telefono = Texto.ONulo(txtTelefono.Text),
             Correo = Texto.ONulo(txtCorreo.Text),
             Direccion = Texto.ONulo(txtDireccion.Text),
-            IdEmpresa = Combos.Valor(cboEmpresa),
+            IdEmpresa = Sesion.IdEmpresa,
             IdSucursal = Combos.Valor(cboSucursal)
         };
         return (int)_servicio.Procesar(id is null ? Operacion.Crear : Operacion.Editar, cliente);

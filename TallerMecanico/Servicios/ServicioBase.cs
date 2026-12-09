@@ -11,7 +11,7 @@ public enum Operacion { Crear, Editar, Eliminar }
 /// Base de todos los services: ya trae Listar, Obtener, Crear, Editar y Eliminar.
 ///
 /// Para crear un service nuevo, heredar e indicar Tabla, Columnas y Mapear.
-/// Opcionalmente sobrescribir Listar, Validar y Referencias.
+/// Opcionalmente sobrescribir Listar, Validar, Referencias, PorEmpresa y Modulo.
 /// Ver ArticuloService como ejemplo corto.
 /// </summary>
 public abstract class ServicioBase<T> where T : EntidadBase
@@ -32,11 +32,29 @@ public abstract class ServicioBase<T> where T : EntidadBase
     /// <summary>Lanza una excepcion si los datos no son validos.</summary>
     protected virtual void Validar(T entidad) { }
 
-    public virtual DataTable Listar() => Db.ConsultarTabla($"SELECT * FROM {Tabla} ORDER BY id");
+    /// <summary>
+    /// True si la tabla tiene id_empresa: solo se ven y se modifican los registros de la empresa
+    /// del usuario conectado, y al crear se completa con esa empresa si no se indico otra.
+    /// </summary>
+    protected virtual bool PorEmpresa => false;
+
+    /// <summary>Codigo del modulo (ver Modulos) que la empresa debe tener habilitado para guardar.</summary>
+    protected virtual string? Modulo => null;
+
+    /// <summary>" AND alias.id_empresa = @empresa_sesion", o vacio si no corresponde filtrar.</summary>
+    protected string FiltroEmpresa(string alias = "") =>
+        PorEmpresa && Sesion.Actual is not null ? $" AND {alias}id_empresa = @empresa_sesion" : "";
+
+    /// <summary>Parametro que usa FiltroEmpresa.</summary>
+    protected static MySqlParameter ParametroEmpresa() => Db.P("@empresa_sesion", Sesion.IdEmpresa);
+
+    public virtual DataTable Listar() =>
+        Db.ConsultarTabla($"SELECT * FROM {Tabla} WHERE 1 = 1{FiltroEmpresa()} ORDER BY id", ParametroEmpresa());
 
     public virtual T? Obtener(long id)
     {
-        var tabla = Db.ConsultarTabla($"SELECT * FROM {Tabla} WHERE id = @id", Db.P("@id", id));
+        var tabla = Db.ConsultarTabla($"SELECT * FROM {Tabla} WHERE id = @id{FiltroEmpresa()}",
+            Db.P("@id", id), ParametroEmpresa());
         return tabla.Rows.Count == 0 ? null : Mapear(tabla.Rows[0]);
     }
 
@@ -62,8 +80,9 @@ public abstract class ServicioBase<T> where T : EntidadBase
     /// <summary>Crea dentro de una transaccion abierta (para guardar varias tablas juntas).</summary>
     public virtual long Crear(T entidad, MySqlTransaction tx)
     {
+        ExigirModulo();
         Validar(entidad);
-        var columnas = Columnas(entidad);
+        var columnas = ColumnasConEmpresa(entidad, alCrear: true);
         var nombres = string.Join(", ", columnas.Keys);
         var valores = string.Join(", ", columnas.Keys.Select(c => "@" + c));
         if (TieneFechas)
@@ -76,22 +95,49 @@ public abstract class ServicioBase<T> where T : EntidadBase
 
     public virtual void Editar(T entidad, MySqlTransaction tx)
     {
+        ExigirModulo();
         Validar(entidad);
-        var columnas = Columnas(entidad);
+        var columnas = ColumnasConEmpresa(entidad, alCrear: false);
         var cambios = string.Join(", ", columnas.Keys.Select(c => $"{c} = @{c}"));
         if (TieneFechas) cambios += ", updated_at = NOW()";
-        ExigirFila(Db.Ejecutar(tx, $"UPDATE {Tabla} SET {cambios} WHERE id = @id",
-            [.. Parametros(columnas), Db.P("@id", entidad.Id)]));
+        ExigirFila(Db.Ejecutar(tx, $"UPDATE {Tabla} SET {cambios} WHERE id = @id{FiltroEmpresa()}",
+            [.. Parametros(columnas), Db.P("@id", entidad.Id), ParametroEmpresa()]));
     }
 
     public virtual void Eliminar(long id, MySqlTransaction tx)
     {
+        ExigirModulo();
         foreach (var (tabla, columna) in Referencias)
         {
             var cantidad = Db.Escalar(tx, $"SELECT COUNT(*) FROM {tabla} WHERE {columna} = @id", Db.P("@id", id));
             Exigir(Convert.ToInt64(cantidad) == 0, $"No se puede eliminar porque tiene registros en {tabla}.");
         }
-        ExigirFila(Db.Ejecutar(tx, $"DELETE FROM {Tabla} WHERE id = @id", Db.P("@id", id)));
+        ExigirFila(Db.Ejecutar(tx, $"DELETE FROM {Tabla} WHERE id = @id{FiltroEmpresa()}",
+            Db.P("@id", id), ParametroEmpresa()));
+    }
+
+    /// <summary>
+    /// Columnas a guardar, con id_empresa completo si la tabla es por empresa:
+    /// al crear se respeta la empresa indicada (ej.: la Casa Central de una empresa nueva) y si no hay
+    /// se usa la del usuario; al editar siempre queda la del usuario (un registro no cambia de empresa).
+    /// </summary>
+    private Dictionary<string, object?> ColumnasConEmpresa(T entidad, bool alCrear)
+    {
+        var columnas = new Dictionary<string, object?>(Columnas(entidad));
+        if (!PorEmpresa) return columnas;
+
+        var indicada = columnas.TryGetValue("id_empresa", out var valor) && valor is not null
+            ? Convert.ToInt64(valor) : 0;
+        if (Sesion.Actual is not null && (!alCrear || indicada == 0))
+            columnas["id_empresa"] = Sesion.IdEmpresa;
+        Exigir(columnas.TryGetValue("id_empresa", out var final) && final is not null && Convert.ToInt64(final) > 0,
+            "No se pudo determinar la empresa del registro.");
+        return columnas;
+    }
+
+    private void ExigirModulo()
+    {
+        if (Modulo is { } codigo) Sesion.ExigirModulo(codigo);
     }
 
     #region Auxiliares

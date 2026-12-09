@@ -7,6 +7,7 @@ namespace TallerMecanico.Servicios;
 public class EmpleadoService : ServicioBase<Empleado>
 {
     protected override string Tabla => "empleados";
+    protected override bool PorEmpresa => true;
     protected override IReadOnlyList<(string Tabla, string Columna)> Referencias => [("ventas_cabecera", "id_empleado")];
 
     protected override IReadOnlyDictionary<string, object?> Columnas(Empleado e) => new Dictionary<string, object?>
@@ -39,20 +40,22 @@ public class EmpleadoService : ServicioBase<Empleado>
         Exigir(e.PasswordHash.Length > 0, "El empleado debe tener una clave.");
     }
 
-    /// <summary>Listado sin el hash de la clave.</summary>
+    /// <summary>Listado sin el hash de la clave (solo la empresa del usuario).</summary>
     public override DataTable Listar() => Db.ConsultarTabla(@"
         SELECT id, nombre, correo, id_tipo_empleado, activo, id_empresa, id_sucursal
           FROM empleados
-      ORDER BY nombre");
+         WHERE id_empresa = @empresa
+      ORDER BY nombre", Db.P("@empresa", Sesion.IdEmpresa));
 
-    /// <summary>Administradores activos (rol Administrador, activo = 1), sin contar excluirId.</summary>
+    /// <summary>Administradores activos de la empresa del usuario (rol Administrador, activo = 1), sin contar excluirId.</summary>
     public int ContarAdminsActivos(int? excluirId = null) => Convert.ToInt32(Db.Escalar(@"
         SELECT COUNT(*)
           FROM empleados em
           JOIN tipos_empleados t ON t.id = em.id_tipo_empleado
          WHERE UPPER(t.descripcion) = UPPER(@rol) AND em.activo = 1
+           AND em.id_empresa = @empresa
            AND (@excluir IS NULL OR em.id <> @excluir)",
-        Db.P("@rol", Sesion.RolAdministrador), Db.P("@excluir", excluirId)));
+        Db.P("@rol", Sesion.RolAdministrador), Db.P("@empresa", Sesion.IdEmpresa), Db.P("@excluir", excluirId)));
 
     public bool EsAdminActivo(int id) => Convert.ToInt32(Db.Escalar(@"
         SELECT COUNT(*)

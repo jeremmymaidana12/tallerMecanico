@@ -7,7 +7,7 @@ using TallerMecanico.UI;
 
 namespace TallerMecanico.Formularios;
 
-/// <summary>ABM de sucursales: cada empresa puede tener N sucursales.</summary>
+/// <summary>ABM de sucursales de la empresa del usuario (cada empresa puede tener N sucursales).</summary>
 [DesignerCategory("Code")]
 public class FrmSucursales : FrmAbmBase
 {
@@ -24,13 +24,14 @@ public class FrmSucursales : FrmAbmBase
     public FrmSucursales()
     {
         Titulo = "Sucursales";
-        Subtitulo = "Locales de cada empresa, con sus datos de facturación";
+        Subtitulo = "Locales de tu empresa, con sus datos de facturación";
         NombreEntidad = "sucursal";
         NombreEntidadPlural = "sucursales";
         TextoAlta = "Nueva sucursal";
         TextoEdicion = "Editar sucursal";
 
-        AgregarCampoConAlta("Empresa", cboEmpresa, "Crear una empresa nueva", CrearEmpresa, obligatorio: true);
+        AgregarCampo("Empresa", cboEmpresa, obligatorio: true, ayuda: "Es la empresa con la que ingresaste.");
+        cboEmpresa.Enabled = false;
         AgregarCampo("Nombre", txtNombre, obligatorio: true, ayuda: "Ej.: Sucursal Norte.");
         AgregarCampo("Dirección", txtDireccion);
         AgregarCampo("Timbrado", txtTimbrado);
@@ -48,22 +49,26 @@ public class FrmSucursales : FrmAbmBase
                COALESCE(s.ultimo_numero, 0)      AS `Último nro.`
           FROM sucursales s
           JOIN empresas e ON e.id = s.id_empresa
-      ORDER BY e.nombre, s.id");
+         WHERE s.id_empresa = @empresa
+      ORDER BY s.id", Db.P("@empresa", Sesion.IdEmpresa));
 
-    protected override void CargarListas() => Combos.Cargar(cboEmpresa, _empresas.ListarCombo());
+    protected override void CargarListas()
+    {
+        Combos.Cargar(cboEmpresa, _empresas.ListarComboActual());
+        Combos.Seleccionar(cboEmpresa, Sesion.IdEmpresa);
+    }
 
     protected override void LimpiarCampos()
     {
         foreach (var t in new[] { txtNombre, txtDireccion, txtTimbrado, txtPunto }) t.Clear();
         nudUltimo.Value = 0;
-        cboEmpresa.SelectedIndex = -1;
+        Combos.Seleccionar(cboEmpresa, Sesion.IdEmpresa);
     }
 
     protected override void CargarRegistro(object id)
     {
         var s = _servicio.Obtener(Convert.ToInt64(id))
                 ?? throw new InvalidOperationException("La sucursal ya no existe. Actualizá la pantalla.");
-        Combos.Seleccionar(cboEmpresa, s.IdEmpresa);
         txtNombre.Text = s.Nombre;
         txtDireccion.Text = s.Direccion ?? "";
         txtTimbrado.Text = s.Timbrado ?? "";
@@ -92,7 +97,7 @@ public class FrmSucursales : FrmAbmBase
         var sucursal = new Sucursal
         {
             Id = id is null ? 0 : Convert.ToInt64(id),
-            IdEmpresa = Combos.Valor(cboEmpresa) ?? 0,
+            IdEmpresa = Sesion.IdEmpresa,
             Nombre = txtNombre.Text.Trim(),
             Direccion = Texto.ONulo(txtDireccion.Text),
             Timbrado = Texto.ONulo(txtTimbrado.Text),
@@ -106,14 +111,4 @@ public class FrmSucursales : FrmAbmBase
 
     protected override string DescribirSeleccion() =>
         $"{dgvDatos.CurrentRow?.Cells["Sucursal"].Value} ({dgvDatos.CurrentRow?.Cells["Empresa"].Value})";
-
-    private void CrearEmpresa()
-    {
-        using var frm = new FrmEmpresas();
-        if (frm.CrearEnDialogo(TopLevelControl) is { } nuevo)
-        {
-            CargarListas();
-            Combos.Seleccionar(cboEmpresa, nuevo);
-        }
-    }
 }

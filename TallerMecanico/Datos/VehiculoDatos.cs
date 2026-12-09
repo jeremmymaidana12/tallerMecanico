@@ -1,9 +1,13 @@
 using System.Data;
 using TallerMecanico.Modelos;
+using TallerMecanico.Servicios;
 
 namespace TallerMecanico.Datos;
 
-/// <summary>Consultas y operaciones sobre la tabla vehiculos.</summary>
+/// <summary>
+/// Consultas y operaciones sobre la tabla vehiculos.
+/// Todo se limita a la empresa del usuario conectado (Sesion.IdEmpresa).
+/// </summary>
 public sealed class VehiculoDatos
 {
     /// <summary>Listado para la grilla. Los alias son los titulos de las columnas.</summary>
@@ -20,14 +24,15 @@ public sealed class VehiculoDatos
           FROM vehiculos v
           JOIN clientes c ON c.id = v.id_cliente
      LEFT JOIN marcas m   ON m.id = v.id_marca
-      ORDER BY v.chapa");
+         WHERE v.id_empresa = @empresa
+      ORDER BY v.chapa", Empresa());
 
     public Vehiculo? Obtener(int id)
     {
         var tabla = Db.ConsultarTabla(@"
             SELECT id, id_cliente, chapa, id_marca, color, observacion, modelo, anho
               FROM vehiculos
-             WHERE id = @id", Db.P("@id", id));
+             WHERE id = @id AND id_empresa = @empresa", Db.P("@id", id), Empresa());
 
         if (tabla.Rows.Count == 0) return null;
         var f = tabla.Rows[0];
@@ -45,13 +50,13 @@ public sealed class VehiculoDatos
     }
 
     public int Insertar(Vehiculo v) => (int)Db.Insertar(@"
-        INSERT INTO vehiculos (id_cliente, chapa, id_marca, color, observacion, modelo, anho)
-        VALUES (@id_cliente, @chapa, @id_marca, @color, @observacion, @modelo, @anho)",
-        Parametros(v));
+        INSERT INTO vehiculos (id_cliente, chapa, id_marca, color, observacion, modelo, anho, id_empresa)
+        VALUES (@id_cliente, @chapa, @id_marca, @color, @observacion, @modelo, @anho, @empresa)",
+        [.. Parametros(v), Empresa()]);
 
     public void Actualizar(Vehiculo v)
     {
-        var parametros = Parametros(v).Append(Db.P("@id", v.Id)).ToArray();
+        var parametros = Parametros(v).Append(Db.P("@id", v.Id)).Append(Empresa()).ToArray();
         Db.Ejecutar(@"
             UPDATE vehiculos
                SET id_cliente  = @id_cliente,
@@ -61,21 +66,22 @@ public sealed class VehiculoDatos
                    observacion = @observacion,
                    modelo      = @modelo,
                    anho        = @anho
-             WHERE id = @id", parametros);
+             WHERE id = @id AND id_empresa = @empresa", parametros);
     }
 
     public void Eliminar(int id) =>
-        Db.Ejecutar("DELETE FROM vehiculos WHERE id = @id", Db.P("@id", id));
+        Db.Ejecutar("DELETE FROM vehiculos WHERE id = @id AND id_empresa = @empresa", Db.P("@id", id), Empresa());
 
-    /// <summary>Indica si la chapa ya esta cargada en otro vehiculo (ignora espacios y mayusculas).</summary>
+    /// <summary>Indica si la chapa ya esta cargada en otro vehiculo de la empresa (ignora espacios y mayusculas).</summary>
     public bool ExisteChapa(string chapa, int? excluirId)
     {
         var cantidad = Db.Escalar(@"
             SELECT COUNT(*)
               FROM vehiculos
              WHERE UPPER(REPLACE(chapa, ' ', '')) = @chapa
+               AND id_empresa = @empresa
                AND (@id IS NULL OR id <> @id)",
-            Db.P("@chapa", NormalizarChapa(chapa)), Db.P("@id", excluirId));
+            Db.P("@chapa", NormalizarChapa(chapa)), Db.P("@id", excluirId), Empresa());
         return Convert.ToInt32(cantidad) > 0;
     }
 
@@ -85,7 +91,8 @@ public sealed class VehiculoDatos
                CONCAT(apellido, ', ', nombre,
                       IF(COALESCE(nro_documento, '') = '', '', CONCAT('  -  ', nro_documento))) AS descripcion
           FROM clientes
-      ORDER BY apellido, nombre");
+         WHERE id_empresa = @empresa
+      ORDER BY apellido, nombre", Empresa());
 
     public DataTable ListarMarcas() => Db.ConsultarTabla(
         "SELECT id, descripcion FROM marcas ORDER BY descripcion");
@@ -93,6 +100,8 @@ public sealed class VehiculoDatos
     public DataTable ListarModelos(int idMarca) => Db.ConsultarTabla(
         "SELECT id, descripcion FROM modelos WHERE id_marca = @marca ORDER BY descripcion",
         Db.P("@marca", idMarca));
+
+    private static MySqlConnector.MySqlParameter Empresa() => Db.P("@empresa", Sesion.IdEmpresa);
 
     public static string NormalizarChapa(string chapa) =>
         chapa.Replace(" ", "").Trim().ToUpperInvariant();

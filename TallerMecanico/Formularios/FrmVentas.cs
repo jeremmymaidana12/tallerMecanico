@@ -513,19 +513,56 @@ public partial class FrmVentas : FrmAbmBase
             menu.Items.Add(new ToolStripMenuItem(texto, null, (_, _) => accion()) { Enabled = habilitada });
 
         bool activa = estado != EstadoVenta.Anulado;
-        Opcion("Editar", activa, () => { if (CerrarPanel()) IniciarEdicion(); });
+        var factura = Convert.ToString(dgvDatos.CurrentRow.Cells["factura"].Value) ?? "";
+        bool facturada = factura.Length > 0;
+        Opcion("Editar", activa && !facturada, () => { if (CerrarPanel()) IniciarEdicion(); });
         Opcion("Marcar como completada", estado == EstadoVenta.Pendiente, () => CambiarEstado(id, EstadoVenta.Completado));
-        Opcion("Marcar como pendiente", estado == EstadoVenta.Completado, () => CambiarEstado(id, EstadoVenta.Pendiente));
+        Opcion("Marcar como pendiente", estado == EstadoVenta.Completado && !facturada, () => CambiarEstado(id, EstadoVenta.Pendiente));
         Opcion("Anular (devuelve el stock)", activa, () =>
         {
-            if (MessageBox.Show(this, $"¿Anular la venta #{id}?\n\nSe devuelve el stock y no se puede deshacer.", "Confirmar anulación",
+            var aviso = facturada ? $"\nTambién se anula la factura {factura}." : "";
+            if (MessageBox.Show(this, $"¿Anular la venta #{id}?\n\nSe devuelve el stock y no se puede deshacer.{aviso}", "Confirmar anulación",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 CambiarEstado(id, EstadoVenta.Anulado);
         });
+        if (Sesion.TieneModulo(Modulos.Facturas))
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            if (facturada) Opcion($"Ver factura {factura}", true, () => VerFactura(id));
+            else Opcion("Generar factura", estado == EstadoVenta.Completado, () => Facturar(id));
+        }
         menu.Items.Add(new ToolStripSeparator());
-        Opcion("Eliminar", true, () => { if (CerrarPanel()) EliminarSeleccionado(); });
+        Opcion("Eliminar", !facturada, () => { if (CerrarPanel()) EliminarSeleccionado(); });
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
         menu.Show(dgvDatos, celda.Right - Px(30), celda.Y + Px(40));
+    }
+
+    private void VerFactura(long id)
+    {
+        try
+        {
+            ComprobanteFactura.VerDe(this, Servicios.Facturar.TablaVentas, id);
+        }
+        catch (Exception ex)
+        {
+            MostrarError("No se pudo abrir la factura.", ex);
+        }
+    }
+
+    /// <summary>Factura una venta completada que quedo sin factura (con FacturarVenta).</summary>
+    private void Facturar(long id)
+    {
+        if (Modo == ModoAbm.Edicion && Convert.ToInt64(IdActual) == id && !CerrarPanel()) return;
+        try
+        {
+            var factura = _ventas.Facturar(id);
+            RefrescarGrilla(id);
+            Notificar($"Venta #{id}: factura {factura.NroFactura} por {Gs(factura.Total)}.");
+        }
+        catch (Exception ex)
+        {
+            MostrarError("No se pudo generar la factura.", ex);
+        }
     }
 
     private void CambiarEstado(long id, EstadoVenta estado)

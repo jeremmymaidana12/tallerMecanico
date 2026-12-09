@@ -568,7 +568,9 @@ public partial class FrmOrdenesTrabajo : FrmAbmBase
         }
 
         bool activa = estado != EstadoOrdenTrabajo.Cancelado;
-        Opcion("Editar", activa, () => { if (CerrarPanel()) IniciarEdicion(); });
+        var factura = Convert.ToString(dgvDatos.CurrentRow.Cells["factura"].Value) ?? "";
+        bool facturada = factura.Length > 0;
+        Opcion("Editar", activa && !facturada, () => { if (CerrarPanel()) IniciarEdicion(); });
 
         // Paso siguiente del circuito del taller, a un clic.
         if (estado < EstadoOrdenTrabajo.Entregado)
@@ -587,15 +589,51 @@ public partial class FrmOrdenesTrabajo : FrmAbmBase
         }
         Opcion("Cancelar orden (devuelve el stock)", activa, () =>
         {
-            if (MessageBox.Show(this, $"¿Cancelar la orden #{id}?\n\nSe devuelve el stock de los artículos y no se puede deshacer.",
+            var aviso = facturada ? $"\nTambién se anula la factura {factura}." : "";
+            if (MessageBox.Show(this, $"¿Cancelar la orden #{id}?\n\nSe devuelve el stock de los artículos y no se puede deshacer.{aviso}",
                     "Confirmar cancelación", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 CambiarEstado(id, EstadoOrdenTrabajo.Cancelado);
         });
+        if (Sesion.TieneModulo(Modulos.Facturas))
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            if (facturada) Opcion($"Ver factura {factura}", true, () => VerFactura(id));
+            else Opcion("Generar factura", estado is EstadoOrdenTrabajo.Finalizado or EstadoOrdenTrabajo.Entregado,
+                () => Facturar(id));
+        }
         menu.Items.Add(new ToolStripSeparator());
-        Opcion("Eliminar", true, () => { if (CerrarPanel()) EliminarSeleccionado(); });
+        Opcion("Eliminar", !facturada, () => { if (CerrarPanel()) EliminarSeleccionado(); });
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
         menu.Show(dgvDatos, celda.Right - Px(30), celda.Y + Px(40));
+    }
+
+    private void VerFactura(long id)
+    {
+        try
+        {
+            ComprobanteFactura.VerDe(this, Servicios.Facturar.TablaOrdenes, id);
+        }
+        catch (Exception ex)
+        {
+            MostrarError("No se pudo abrir la factura.", ex);
+        }
+    }
+
+    /// <summary>Emite la factura de la orden (Finalizada o Entregada) con FacturarOrdenTrabajo.</summary>
+    private void Facturar(long id)
+    {
+        if (Modo == ModoAbm.Edicion && Convert.ToInt64(IdActual) == id && !CerrarPanel()) return;
+        try
+        {
+            var factura = _ordenes.Facturar(id);
+            RefrescarGrilla(id);
+            Notificar($"Orden #{id}: factura {factura.NroFactura} por {Gs(factura.Total)}.");
+        }
+        catch (Exception ex)
+        {
+            MostrarError("No se pudo generar la factura.", ex);
+        }
     }
 
     private void CambiarEstado(long id, EstadoOrdenTrabajo estado)
